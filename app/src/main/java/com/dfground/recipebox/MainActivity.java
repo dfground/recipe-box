@@ -32,19 +32,26 @@ public class MainActivity extends Activity {
     private static final int EXPORT = 1;
     private static final int IMPORT = 2;
     private static final String ROUTE = "route";
+    private static final String IMPORTING = "importing";
 
     private WebView web;
     private Store store;
     private volatile String shared;
     private volatile String picked;
     private volatile String route = "";
+    /** 取り込みの途中の文字。画面が作り直されても続けられるように覚えておく */
+    private volatile String importing;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         store = new Store(getFilesDir());
-        if (state != null) route = state.getString(ROUTE, "");
-        else takeShare(getIntent());
+        if (state != null) {
+            route = state.getString(ROUTE, "");
+            shared = state.getString(IMPORTING);
+        } else {
+            takeShare(getIntent());
+        }
 
         final WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
                 .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
@@ -91,6 +98,9 @@ public class MainActivity extends Activity {
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         out.putString(ROUTE, route);
+        // 大きすぎる文字はOSが受け付けず、アプリが落ちるので覚えない
+        String text = shared != null ? shared : importing;
+        if (text != null && text.length() < 100000) out.putString(IMPORTING, text);
     }
 
     @Override
@@ -204,6 +214,12 @@ public class MainActivity extends Activity {
             String text = shared;
             shared = null;
             return text;
+        }
+
+        /** 取り込みを始めたら文字を、終えたら null を渡す */
+        @JavascriptInterface
+        public void setImporting(String text) {
+            importing = text;
         }
 
         @JavascriptInterface

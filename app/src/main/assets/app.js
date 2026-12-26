@@ -223,6 +223,7 @@
       return say(text.trim() ? 'レシピのJSONが見つかりません。コピーした範囲を確かめてください' : '内容が空です');
     }
     queue = { items, i: 0, saved: [] };
+    A.setImporting(text);
     go({ v: 'check' });
   }
 
@@ -252,6 +253,7 @@
     if (++queue.i < queue.items.length) return go({ v: 'check' });
     const saved = queue.saved;
     queue = null;
+    A.setImporting(null);
     if (saved.length === 1) go({ v: 'recipe', uid: saved[0] });
     else go({ v: 'list' });
     if (saved.length) say(saved.length + '件を保存しました');
@@ -350,7 +352,7 @@
 
   const acts = {
     ask: i => { const fn = askActs[i]; ask.hidden = true; ask.innerHTML = ''; if (fn) fn(); },
-    home: () => leave(() => { queue = null; picked = null; go({ v: state ? 'list' : 'problem' }); }),
+    home: () => leave(() => { queue = null; A.setImporting(null); picked = null; go({ v: state ? 'list' : 'problem' }); }),
     back: () => leave(() => go(here())),
     open: uid => go({ v: 'recipe', uid, scale: uid === route.uid ? route.scale : 1 }),
     status: v => { filter.status = v; render(); },
