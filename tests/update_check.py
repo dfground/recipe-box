@@ -26,7 +26,7 @@ def until(what, fn):
         v = fn()
         if v: return v
         time.sleep(1)
-    print([label(n) for n in nodes() if label(n)]); shot("failed"); sys.exit("待っても出ない: " + what)
+    print([label(n) for n in nodes() if label(n)]); shot("failed"); print("\n".join([l for l in sh("logcat -d", check=False).splitlines() if "recipebox" in l][-40:])); sys.exit("待っても出ない: " + what)
 def shot(name):
     if OUT:
         with open(f"{OUT}/{name}.png", "wb") as f: f.write(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout)
@@ -52,14 +52,18 @@ adb("uninstall", PKG, check=False)
 
 # 前の版: 共有から取り込み、記録も付ける
 adb("install", OLD); before_code = code()
-share(dish("update-a", "更新前の料理")); see("更新前の料理"); shot("1_import"); tap("保存する")
+share(dish("update-a", "更新前の料理")); see("更新前の料理"); shot("1_import")
+# 画面が作り直されても、取り込みの途中から続けられる
+sh("settings put system font_scale 1.3; settings put global always_finish_activities 1"); sh("input keyevent HOME"); time.sleep(3)
+sh(f"am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {PKG}/.MainActivity"); see("更新前の料理")
+sh("settings put global always_finish_activities 0; settings put system font_scale 1.0"); tap("保存する")
 tap("記録する"); tap("保存する"); until("記録の保存", lambda: "recipes.json" in sh(f"ls /data/data/{PKG}/files") and data()["recipes"][0]["logs"])
 before = data(); assert before["recipes"][0]["versions"][0]["raw"].startswith("{"), "元のJSON"
 
 # 上書き更新
 adb("install", "-r", NEW); after_code = code()
 assert after_code > before_code, f"versionCode が増えていない: {before_code} から {after_code}"
-sh(f"am start -n {PKG}/.MainActivity"); see("更新前の料理"); shot("2_updated")
+sh(f"am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {PKG}/.MainActivity"); see("更新前の料理"); shot("2_updated")
 after = data(); assert after["recipes"][0]["logs"] == before["recipes"][0]["logs"] and after["recipes"][0]["uid"] == before["recipes"][0]["uid"], "更新後のデータが違う"
 print(f"上書き更新 OK: versionCode {before_code} から {after_code}、レシピと調理記録が残った")
 

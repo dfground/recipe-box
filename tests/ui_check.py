@@ -22,7 +22,7 @@ FAKE = """(() => {
     setAside: () => { const s = saved(); s['2026-01-0' + (Object.keys(s).length + 1) + '-10-20-30'] = L.main; L.saved = JSON.stringify(s); return true; },
     savedNames: () => Object.keys(saved()).sort().reverse().join(','), readSaved: n => saved()[n],
     takeShared: () => { const t = L.shared; delete L.shared; return t === undefined ? null : t; },
-    takePicked: () => F.picked, readClipboard: () => F.clip, copyText: t => { F.copied = t; },
+    setImporting: t => { F.importing = t; }, takePicked: () => F.picked, readClipboard: () => F.clip, copyText: t => { F.copied = t; },
     exportFile: n => { F.calls.push(['export', n]); return true; }, pickFile: () => { F.calls.push(['pick']); return true; },
     startTimer: (s, l) => { F.calls.push(['timer', s, l]); return true; }, openUrl: u => { F.calls.push(['url', u]); return true; },
     keepScreenOn: b => { F.awake = b; }, setRoute: r => { L.route = r; }, getRoute: () => L.route || '', isNight: () => F.night, getVersion: () => '1.0.0',
@@ -73,7 +73,7 @@ with sync_playwright() as pw:
         # 正常。3件を順に処理し、途中の1件は誤り
         clip("1つ目 " + J(dish()) + " 2つ目 " + J(bad) + " 3つ目 " + J(dish(id="soup", title="スープ", category="汁物", tested="試作済み", tags=[])))
         assert "まだ保存していません" in text() and "1件目 / 全3件" in text() and pg.evaluate("localStorage.main") is None; look("preview")
-        act("add"); act("next"); act("add"); look("list"); assert [r["status"] for r in data()["recipes"]] == ["候補", "試作済み"]
+        assert "1つ目" in fake("importing"); act("add"); act("next"); act("add"); assert fake("importing") is None; look("list"); assert [r["status"] for r in data()["recipes"]] == ["候補", "試作済み"]
         assert data()["recipes"][0]["versions"][0]["raw"] == J(dish())
         # 検索と絞り込み
         pg.fill("#q", "かぶ すーぷ"); assert pg.locator(".dish").count() == 1; pg.fill("#q", "")
