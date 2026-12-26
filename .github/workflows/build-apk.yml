@@ -38,24 +38,24 @@ jobs:
       # 配布するAPKは必ず Secrets の固定鍵で署名する。なければここで止める
       - name: Prepare signing key
         env:
-          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          KS_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
         run: |
-          if [ -z "$SIGNING_KEY" ]; then
-            echo "::error::Secrets に SIGNING_KEY が未登録です。固定の署名鍵がないため、APKは作りません。"
+          if [ -z "$KS_BASE64" ] || [ -z "$STORE_PASSWORD" ]; then
+            echo "::error::Secrets に SIGNING_KEYSTORE_BASE64 と SIGNING_STORE_PASSWORD の両方が必要です。固定の署名鍵がないため、APKは作りません。"
             exit 1
           fi
-          # 値の形は「パスワード:PKCS12のBase64」
-          key=$(printf '%s' "$SIGNING_KEY" | tr -d '[:space:]')
-          echo "::add-mask::${key%%:*}"
-          echo "::add-mask::${key#*:}"
-          if ! printf '%s' "${key#*:}" | base64 -d > "$RUNNER_TEMP/release.p12" 2>/dev/null ||
-             ! number=$(keytool -exportcert -alias recipebox -keystore "$RUNNER_TEMP/release.p12" -storepass "${key%%:*}" 2>/dev/null | sha256sum | cut -c1-8 | tr a-f A-F) ||
-             ! keytool -list -alias recipebox -keystore "$RUNNER_TEMP/release.p12" -storepass "${key%%:*}" >/dev/null 2>&1; then
-            echo "::error::SIGNING_KEY を鍵として読めません。貼り付けた値が途中で切れていないか確かめてください。"
+          # 貼り付けで混じった改行や空白を除く
+          export STORE_PASSWORD=$(printf '%s' "$STORE_PASSWORD" | tr -d '[:space:]')
+          echo "::add-mask::$STORE_PASSWORD"
+          if ! printf '%s' "$KS_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/release.p12" 2>/dev/null ||
+             ! keytool -exportcert -alias recipebox -keystore "$RUNNER_TEMP/release.p12" -storepass:env STORE_PASSWORD -file "$RUNNER_TEMP/cert" >/dev/null 2>&1; then
+            echo "::error::署名鍵を読めません。2つの値が入れ替わっていないか、途中で切れていないか確かめてください。"
             exit 1
           fi
           echo "SIGNING_KEYSTORE_PATH=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
-          echo "SIGNING_STORE_PASSWORD=${key%%:*}" >> "$GITHUB_ENV"
+          echo "SIGNING_STORE_PASSWORD=$STORE_PASSWORD" >> "$GITHUB_ENV"
+          number=$(sha256sum "$RUNNER_TEMP/cert" | cut -c1-8 | tr a-f A-F)
           echo "鍵の確認番号: ${number:0:4}-${number:4:4}" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Build APK

@@ -23,7 +23,10 @@ https://github.com/dfground/recipe-box/releases/latest/download/recipe-box.apk
 
 ## 署名鍵
 
-Settings > Secrets and variables > Actions に `SIGNING_KEY` を登録します。値の形は `パスワード:PKCS12鍵ファイルのBase64` です。
+Settings > Secrets and variables > Actions に次の2つを登録します。
+
+- `SIGNING_KEYSTORE_BASE64`: 鍵ファイル(PKCS12)をBase64にした文字列
+- `SIGNING_STORE_PASSWORD`
 
 - 登録するまでAPKは作られません。デバッグ鍵では代用しません
 - 鍵を失うと上書き更新できなくなります。GitHubに登録した値は後から見られないので、控えを別の場所に必ず保存してください
