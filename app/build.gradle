@@ -1,0 +1,60 @@
+plugins {
+    id 'com.android.application'
+}
+
+// GitHub Actions の実行番号から作る。同じ実行をやり直しても増えるように、下2桁に試行回数を入れる。
+// APP_VERSION_CODE は上書き更新のテスト用
+def run = (System.getenv('GITHUB_RUN_NUMBER') ?: '1') as Integer
+def attempt = (System.getenv('GITHUB_RUN_ATTEMPT') ?: '1') as Integer
+def code = (System.getenv('APP_VERSION_CODE') ?: "${run * 100 + attempt}") as Integer
+
+android {
+    namespace 'com.dfground.recipebox'
+    compileSdk 34
+
+    defaultConfig {
+        // applicationId を変えると別のアプリになり、データを引き継げない
+        applicationId 'com.dfground.recipebox'
+        minSdk 26
+        targetSdk 34
+        versionCode code
+        versionName "1.0.${code.intdiv(100)}" + (code % 100 > 1 ? ".${code % 100}" : '')
+    }
+
+    signingConfigs {
+        release {
+            // 署名鍵は GitHub の Secrets から渡す。毎回同じ鍵で署名しないと上書きインストールできない
+            def ks = System.getenv('SIGNING_KEYSTORE_PATH')
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv('SIGNING_STORE_PASSWORD')
+                keyAlias 'recipebox'
+                keyPassword System.getenv('SIGNING_STORE_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+// 鍵がなければ配布用ビルドを失敗させる。デバッグ鍵では代用しない
+gradle.taskGraph.whenReady { graph ->
+    if (graph.allTasks.any { it.name == 'packageRelease' } && !System.getenv('SIGNING_KEYSTORE_PATH')) {
+        throw new GradleException('署名鍵がないため、配布用APKは作れません(SIGNING_KEYSTORE_PATH が未設定)')
+    }
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.11.0'
+    testImplementation 'junit:junit:4.13.2'
+}

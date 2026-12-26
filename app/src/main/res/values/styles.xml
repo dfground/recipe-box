@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme" parent="@style/BaseTheme">
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="android:statusBarColor">@color/leaf</item>
+        <item name="android:navigationBarColor">@color/leaf</item>
+    </style>
+    <style name="BaseTheme" parent="android:Theme.Material.Light.NoActionBar" />
+    <color name="paper">#F3F6F1</color>
+    <color name="leaf">#17452F</color>
+</resources>
