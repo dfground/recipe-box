@@ -274,7 +274,7 @@
     e.current = v.vid;
   });
 
-  /** アプリ内での編集も新しい版にする。root は元になった取り込みの版 */
+  /** アプリ内での編集も新しい版にして、前の内容に戻せるようにする。root は元になった取り込みの版 */
   const edit = (s, uid, r, label, now) => change(s, uid, now, e => {
     const v = { vid: newId(), root: version(e).root, at: now, label, recipe: copy(r), raw: null };
     e.versions.push(v);
@@ -282,29 +282,9 @@
   });
 
   const restore = (s, uid, vid, now) => change(s, uid, now, e => { if (!version(e, vid)) throw new Error('版が見つかりません'); e.current = vid; });
-  const setStatus = (s, uid, status, now) => change(s, uid, now, e => { e.status = status; });
-  const setUrl = (s, uid, url, now) => change(s, uid, now, e => { e.chat_url = url; });
   const removeRecipe = (s, uid) => { const next = copy(s); next.recipes = next.recipes.filter(e => e.uid !== uid); return next; };
 
-  /** 記録の追加と書き直し。作ったので、候補なら試作済みにする */
-  const putLog = (s, uid, log, now) => change(s, uid, now, e => {
-    const old = e.logs.find(l => l.lid === log.lid);
-    const data = { date: log.date, changed: log.changed, note: log.note, at: now };
-    if (old) Object.assign(old, data);
-    else e.logs.push({ lid: newId(), vid: e.current, ...data });
-    if (e.status === '候補') e.status = '試作済み';
-  });
-  const removeLog = (s, uid, lid, now) => change(s, uid, now, e => { e.logs = e.logs.filter(l => l.lid !== lid); });
-
-  const logsNewFirst = e => [...e.logs].sort((a, b) => b.date.localeCompare(a.date) || b.at.localeCompare(a.at));
-  const lastCooked = e => e.logs.reduce((m, l) => l.date > m ? l.date : m, '');
   const importedAt = e => e.versions.reduce((m, v) => v.vid === v.root && v.at > m ? v.at : m, '');
-
-  /** 改訂版を取り込んだあと、まだ作っていない */
-  function revisionUncooked(e) {
-    const root = version(e).root;
-    return e.versions.some(v => v.root !== root) && recipeOf(e).tested === '未試作' && !e.logs.some(l => (version(e, l.vid) || {}).root === root);
-  }
 
   /** バックアップとの統合。どちらかにしかない版と記録は両方残し、状態などは後で変えた方に合わせる */
   function merge(a, b) {
@@ -327,59 +307,112 @@
 
   /* 一覧と表示 ------------------------------------------------------------- */
 
-  function list(s, { q = '', status = '', category = '', sort = 'new' } = {}) {
+  /** 料理名、材料名、タグで探す。新しく取り込んだ順 */
+  function list(s, q = '') {
     const words = norm(q).split(/\s+/).filter(Boolean);
-    const key = sort === 'cooked' ? lastCooked : importedAt;
     return s.recipes.filter(e => {
-      const r = recipeOf(e);
-      const text = norm([r.title, ...r.tags, ...r.ingredients.map(x => x.name)].join('\n'));
-      return (!status || e.status === status) && (!category || r.category === category) && words.every(w => text.includes(w));
-    }).sort((a, b) => key(b).localeCompare(key(a)) || importedAt(b).localeCompare(importedAt(a)));
+      const r = recipeOf(e), text = norm([r.title, ...r.tags, ...r.ingredients.map(x => x.name)].join('\n'));
+      return words.every(w => text.includes(w));
+    }).sort((a, b) => importedAt(b).localeCompare(importedAt(a)));
   }
 
-  function num(n) {
-    const digits = n >= 100 ? 0 : n >= 10 ? 1 : 2;
-    return String(Number(n.toFixed(digits)));
+  /* メモとしての編集 -------------------------------------------------------
+     材料や手順を普通の文章にして見せ、直した文章を元の形に戻す。
+     直していない行は元のデータをそのまま使うので、見えていない項目も失わない。 */
+
+  const amount = x => typeof x.amount !== 'number' ? '' : /さじ$/.test(x.unit) ? x.unit + x.amount : x.amount + x.unit;
+  const servings = r => (typeof r.servings.amount === 'number' ? r.servings.amount : '') + (r.servings.unit || '');
+  const stepFacts = s => [s.tool, s.heat, typeof s.temp_c === 'number' ? s.temp_c + '度' : '', typeof s.timer_min === 'number' ? s.timer_min + '分' : ''].filter(Boolean).join(' / ');
+  const tidy = t => String(t).split('\n').map(l => l.trim()).filter(Boolean).join('\n');
+
+  /** 例: 醤油 大さじ1.5 / 生鮭 320g(4切れ) / 塩 少々 */
+  function ingredientLine(x) {
+    const a = amount(x);
+    return tidy(x.name + (a ? ' ' + a : '') + (x.note ? (a ? '(' + x.note + ')' : ' ' + x.note) : '')).replace(/\n/g, ' ');
+  }
+  const ingredientsText = r => GROUPS.map(g => {
+    const items = r.ingredients.filter(x => x.group === g);
+    return items.length ? '【' + g + '】\n' + items.map(ingredientLine).join('\n') : '';
+  }).filter(Boolean).join('\n\n');
+  const stepText = s => tidy([s.title, s.text, stepFacts(s)].join('\n'));
+  const pointText = k => tidy([k.point, k.reason].join('\n'));
+  const blocksText = (list, toText) => list.map(toText).join('\n\n');
+  const shoppingText = r => r.ingredients.filter(x => x.group === '買い足し').map(ingredientLine).join('\n');
+
+  /** 同じ文章になる元のデータがあれば取り出す(1つにつき1回) */
+  function reuse(list, toText) {
+    const rest = list.map(x => [toText(x), x]);
+    return text => { const i = rest.findIndex(p => p[0] === text); return i < 0 ? null : rest.splice(i, 1)[0][1]; };
   }
 
-  /** 材料の分量。倍率をかけた後の丸めで 0 にはしない */
-  function amount(x, scale = 1) {
-    if (typeof x.amount !== 'number') return '';
-    const v = scale === 1 ? String(x.amount) : num(x.amount * scale) === '0' && x.amount ? '0.01未満' : num(x.amount * scale);
-    return /さじ$/.test(x.unit) ? x.unit + v : v + x.unit;
+  function parseIngredient(line) {
+    const half = line.replace(/[\uff08\uff09\uff0e\uff10-\uff19\uff21-\uff3a\uff41-\uff5a]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+    const m = /^(.*\S)(?:\s*(大さじ|小さじ)\s*(\d+(?:\.\d+)?)|\s+(\d+(?:\.\d+)?)\s*(g|ml))\s*(?:\(([^()]*)\))?$/i.exec(half);
+    if (m) return { name: m[1].trim(), amount: Number(m[3] || m[4]), unit: m[2] || m[5].toLowerCase(), note: (m[6] || '').trim() };
+    // 「玉ねぎ 1個」「塩 少々」「酢 大さじ1/2」などは、書いたとおりに残す
+    const [, name, note] = /^(\S+)\s*(.*)$/.exec(line);
+    return { name, amount: null, unit: '', note };
   }
 
-  const servings = (r, scale = 1) => typeof r.servings.amount === 'number' ? (scale === 1 ? r.servings.amount : num(r.servings.amount * scale)) + r.servings.unit : r.servings.unit;
-
-  /** 倍率の入力。0より大きく100以下の数でなければ 0 */
-  function parseScale(t) {
-    const v = String(t).normalize('NFKC').trim();
-    const n = /^\d*\.?\d+$/.test(v) ? Number(v) : 0;
-    return n > 0 && n <= 100 ? n : 0;
+  /** 戻り値は {items} か {error} */
+  function parseIngredients(text, old) {
+    const same = Object.fromEntries(GROUPS.map(g => [g, reuse(old.filter(x => x.group === g), ingredientLine)]));
+    const items = [];
+    let group = GROUPS[0];
+    for (const line of tidy(text).split('\n').filter(Boolean)) {
+      const head = /^【(.*)】$/.exec(line);
+      if (head) {
+        group = head[1].trim();
+        if (!GROUPS.includes(group)) return { error: '材料の見出し【' + group + '】は使えません。' + GROUPS.map(g => '【' + g + '】').join('') + 'のどれかにしてください' };
+      } else items.push(same[group](line) || { group, ...parseIngredient(line) });
+    }
+    return { items };
   }
 
-  function shoppingText(r, scale = 1) {
-    return r.ingredients.filter(x => x.group === '買い足し').map(x => {
-      const a = amount(x, scale);
-      const note = x.note ? '(' + (scale !== 1 && a ? '元の分量で' : '') + x.note + ')' : '';
-      return x.name + (a ? ' ' + a : '') + note;
-    }).join('\n');
+  /** 空の行で区切った文章を、かたまりごとに戻す。make には1行目と残りを渡す */
+  function parseBlocks(text, old, toText, make) {
+    const same = reuse(old, toText);
+    return text.split(/\n\s*\n/).map(tidy).filter(Boolean).map(b => {
+      const i = b.indexOf('\n');
+      return same(b) || make(i < 0 ? b : b.slice(0, i), i < 0 ? '' : b.slice(i + 1));
+    });
+  }
+  const newStep = (a, b) => ({ title: b ? a : '', text: b || a, tool: '', temp_c: null, heat: '', timer_min: null });
+  const newPoint = (a, b) => ({ point: a, reason: b });
+
+  /** レシピを編集用の文章にする */
+  const toMemo = r => ({
+    title: r.title, summary: r.summary || '', servings: servings(r), points: blocksText(r.key_points, pointText), ingredients: ingredientsText(r),
+    steps: blocksText(r.steps, stepText), tips: r.tips.join('\n'), storage: r.storage || '', tags: r.tags.join(' '),
+  });
+
+  /** 編集した文章をレシピに戻す。{recipe} か {error}。触っていない欄は元のまま */
+  function fromMemo(r, memo) {
+    const was = toMemo(r), next = copy(r), changed = k => memo[k] !== was[k];
+    if (!memo.title.trim()) return { error: '料理名を入れてください' };
+    if (changed('title')) next.title = memo.title.trim();
+    if (changed('summary')) next.summary = tidy(memo.summary);
+    if (changed('servings')) {
+      const t = memo.servings.normalize('NFKC').trim(), m = /^(\d+(?:\.\d+)?)(.*)$/.exec(t);
+      Object.assign(next.servings, m ? { amount: Number(m[1]), unit: m[2].trim() } : { amount: null, unit: t });
+    }
+    if (changed('points')) next.key_points = parseBlocks(memo.points, next.key_points, pointText, newPoint);
+    if (changed('ingredients')) {
+      const p = parseIngredients(memo.ingredients, next.ingredients);
+      if (p.error) return p;
+      next.ingredients = p.items;
+    }
+    if (changed('steps')) next.steps = parseBlocks(memo.steps, next.steps, stepText, newStep);
+    if (changed('tips')) next.tips = tidy(memo.tips).split('\n').filter(Boolean);
+    if (changed('storage')) next.storage = tidy(memo.storage);
+    if (changed('tags')) next.tags = memo.tags.split(/[\s、,]+/).filter(Boolean);
+    return { recipe: next };
   }
 
   /** 端末の時刻での日付 (YYYY-MM-DD) */
   const day = at => { const d = new Date(at); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-'); };
 
-  function consultText(e) {
-    const logs = logsNewFirst(e).map(l => {
-      const v = version(e, l.vid);
-      return ['- ' + l.date + (l.vid === e.current ? '(今の版)' : v ? '(' + day(v.at) + 'の旧版)' : ''), '  変えた点: ' + (l.changed || 'なし'), '  感想: ' + (l.note || 'なし')].join('\n');
-    });
-    return ['このレシピを改良したいので、調理記録をもとに相談に乗ってください。改良版は同じ形式のJSONで、idは変えずに全文を出力してください。',
-      '', '現在のレシピ:', '```json', JSON.stringify(recipeOf(e), null, 2), '```', '', '調理記録(新しい順):', logs.length ? logs.join('\n') : 'まだありません',
-      '', '形式の決まり:', ...RULES.map(t => '- ' + t)].join('\n');
-  }
-
-  const api = { FORMAT, BACKUP, SCHEMA, CATEGORIES, GROUPS, UNITS, STATUSES, extract, validate, fixRequest, emptyState, openState, find, version, recipeOf, findSame, addRecipe, revise, edit, restore, setStatus, setUrl, removeRecipe, putLog, removeLog, logsNewFirst, lastCooked, revisionUncooked, merge, list, amount, servings, parseScale, shoppingText, day, consultText, copy };
+  const api = { GROUPS, extract, validate, fixRequest, emptyState, openState, find, version, recipeOf, findSame, addRecipe, revise, edit, restore, removeRecipe, merge, list, amount, stepFacts, servings, shoppingText, toMemo, fromMemo, day, copy };
   if (typeof module !== 'undefined') module.exports = api;
   else root.Core = api;
 })(globalThis);

@@ -14,7 +14,7 @@ URL = f"http://127.0.0.1:{srv.server_port}/index.html"
 
 # 保存先は再読み込みでも残るよう、テストの間だけ localStorage を使う
 FAKE = """(() => {
-  const L = localStorage, F = window.fake = { calls: [], copied: '', clip: '', picked: null, failSave: false, night: NIGHT, awake: null };
+  const L = localStorage, F = window.fake = { calls: [], copied: '', clip: '', picked: null, failSave: false, night: NIGHT };
   const saved = () => JSON.parse(L.saved || '{}');
   window.Android = {
     load: () => L.broken ? 'E' : L.main === undefined ? '0' : '1' + L.main,
@@ -24,8 +24,7 @@ FAKE = """(() => {
     takeShared: () => { const t = L.shared; delete L.shared; return t === undefined ? null : t; },
     setImporting: t => { F.importing = t; }, takePicked: () => F.picked, readClipboard: () => F.clip, copyText: t => { F.copied = t; },
     exportFile: n => { F.calls.push(['export', n]); return true; }, pickFile: () => { F.calls.push(['pick']); return true; },
-    startTimer: (s, l) => { F.calls.push(['timer', s, l]); return true; }, openUrl: u => { F.calls.push(['url', u]); return true; },
-    keepScreenOn: b => { F.awake = b; }, setRoute: r => { L.route = r; }, getRoute: () => L.route || '', isNight: () => F.night, getVersion: () => '1.0.0',
+    setRoute: r => { L.route = r; }, getRoute: () => L.route || '', isNight: () => F.night, getVersion: () => '1.0.0',
   };
 })()"""
 
@@ -73,55 +72,41 @@ with sync_playwright() as pw:
         # 正常。3件を順に処理し、途中の1件は誤り
         clip("1つ目 " + J(dish()) + " 2つ目 " + J(bad) + " 3つ目 " + J(dish(id="soup", title="スープ", category="汁物", tested="試作済み", tags=[])))
         assert "まだ保存していません" in text() and "1件目 / 全3件" in text() and pg.evaluate("localStorage.main") is None; look("preview")
-        assert "1つ目" in fake("importing"); act("add"); act("next"); act("add"); assert fake("importing") is None; look("list"); assert [r["status"] for r in data()["recipes"]] == ["候補", "試作済み"]
+        assert "1つ目" in fake("importing"); act("add"); act("next"); act("add"); assert fake("importing") is None; look("list"); assert len(data()["recipes"]) == 2
         assert data()["recipes"][0]["versions"][0]["raw"] == J(dish())
-        # 検索と絞り込み
-        pg.fill("#q", "かぶ すーぷ"); assert pg.locator(".dish").count() == 1; pg.fill("#q", "")
-        act("status", "候補"); assert pg.locator(".dish").count() == 1; act("status", ""); pg.select_option("#category", "汁物"); assert text(".dish b") == "スープ"
-        pg.select_option("#category", ""); pg.select_option("#sort", "cooked"); pg.select_option("#sort", "new")
-        # 表示、倍率、買い足し
+        # 検索
+        pg.fill("#q", "かぶ すーぷ"); assert pg.locator(".dish").count() == 1; pg.fill("#q", "ない"); assert "合うレシピがありません" in text(); pg.fill("#q", "")
+        # 表示と買い足し。メモなので、道具のボタンは置かない
         pg.click(".dish:has-text('テスト焼き')"); look("recipe")
         order = [text("body").index(x) for x in ("ポイント", "材料カブ", "作り方")]; assert order == sorted(order)
         assert "<b>印</b>" in text(), "取り込んだ文字をHTMLとして扱わない"
-        act("scale", "1.5"); assert "480g" in text() and "手順中の分量、note、加熱時間、型の大きさは元の分量のまま" in text() and "6人分" in text(); look("scaled")
-        act("scale", "other"); pg.fill("#scaleIn", "0"); act("scaleOk"); assert "0より大きく" in text("#ask"); pg.fill("#scaleIn", "0.75"); look("ask"); act("scaleOk"); assert "240g" in text() and "0.75倍" in text()
-        act("copyBuy"); assert fake("copied") == "材料カブ 240g(元の分量で4切れ)"
-        # 調理モード
-        assert fake("awake") is False; act("cook"); assert fake("awake") is True and "1 / 2" in text(); look("cook")
-        act("timer"); assert fake("calls")[-1] == ["timer", 480, "確認用の長い名前のテスト焼き 焼く"]
-        pg.click("summary"); assert "240g" in text() and "元の分量のまま" in text(); act("cook", "1"); assert "240g" in text() and pg.locator('[data-act="timer"]').count() == 0; look("cook2")
-        pg.reload(); assert "2 / 2" in text() and fake("awake") is True, "終了されても同じ手順に戻る"
-        act("finish"); assert fake("awake") is False
-        # 記録。保存に失敗したら画面のデータも変えない
-        pg.fill('[data-log="changed"]', "塩を減らした"); pg.fill('[data-log="note"]', "よくできた\n次も作る"); look("log")
-        pg.evaluate("fake.failSave = true"); act("saveLog"); assert "保存できませんでした" in text("#toast") and pg.input_value('[data-log="changed"]') == "塩を減らした"
-        pg.evaluate("fake.failSave = false"); act("saveLog"); e = data()["recipes"][0]; assert e["status"] == "試作済み" and len(e["logs"]) == 1
-        act("setStatus", "定番"); act("consult"); assert "塩を減らした" in fake("copied") and '"id": "test-dish"' in fake("copied")
-        act("edit", "url"); pg.fill("#url", "claude.ai/x"); act("saveEdit"); assert "https://" in text("#errors"); pg.fill("#url", "https://claude.ai/chat/abc"); act("saveEdit"); act("openUrl"); assert fake("calls")[-1] == ["url", "https://claude.ai/chat/abc"]
-        # 編集
-        for part in ("basic", "points", "ingredients", "steps", "tips"):
-            act("edit", part); look("edit_" + part); act("back"); assert pg.is_hidden("#ask")
-        act("edit", "ingredients"); pg.fill('[data-path="ingredients.0.amount"]', "約1"); act("saveEdit"); assert "約1" in text("#errors") and pg.input_value('[data-path="ingredients.0.amount"]') == "約1"; look("edit_error")
-        pg.fill('[data-path="ingredients.0.amount"]', "１．２"); act("addRow"); pg.fill('[data-path="ingredients.3.name"]', "材料D"); pg.fill('[data-path="ingredients.3.amount"]', "50"); pg.select_option('[data-path="ingredients.3.unit"]', "g")
-        act("up", "ingredients.3"); act("del", "ingredients.0"); act("saveEdit")
-        v = data()["recipes"][0]["versions"]; assert [x["name"] for x in v[-1]["recipe"]["ingredients"]] == ["材料カブ", "材料D", "材料C"] and len(v) == 2 and len(v[0]["recipe"]["ingredients"]) == 3
-        act("edit", "tips"); pg.fill('[data-lines="tips"]', "一つ目\n\n二つ目"); act("back"); assert pg.is_visible("#ask"); act("ask", "no"); act("saveEdit"); assert data()["recipes"][0]["versions"][-1]["recipe"]["tips"] == ["一つ目", "二つ目"]
-        # 改訂版。旧版、記録、状態、URLが残り、戻せる
+        assert not any(x in text() for x in ("タイマー", "調理を始める", "記録", "倍", "候補"))
+        act("copyBuy"); assert fake("copied") == "材料カブ 320g(4切れ)"
+        pg.reload(); assert "テスト焼き" in text("h1"), "終了されても同じレシピに戻る"
+        # 編集: 1つの画面で文章として直す。何も変えなければ版を増やさない
+        act("edit"); look("edit"); act("saveEdit"); assert len(data()["recipes"][0]["versions"]) == 1
+        act("edit"); heights = "[...document.querySelectorAll('textarea')].every(t => t.scrollHeight <= t.clientHeight + 2)"; assert pg.evaluate(heights)
+        pg.fill('[data-memo="ingredients"]', "【買い足し】\n材料カブ 320g(4切れ)\n玉ねぎ 1個\n\n【調味料】\n調味料B 大さじ2"); pg.fill('[data-memo="steps"]', pg.input_value('[data-memo="steps"]') + "\n\n皿に盛る。"); assert pg.evaluate(heights)
+        pg.fill('[data-memo="title"]', " "); act("saveEdit"); assert "料理名を入れて" in text("#errors") and "玉ねぎ" in pg.input_value('[data-memo="ingredients"]'); look("edit_error")
+        pg.fill('[data-memo="title"]', "直した料理"); act("back"); assert pg.is_visible("#ask"); look("ask"); act("ask", "no")
+        pg.evaluate("fake.failSave = true"); act("saveEdit"); assert "保存できませんでした" in text("#toast") and pg.input_value('[data-memo="title"]') == "直した料理"; pg.evaluate("fake.failSave = false")
+        act("saveEdit"); look("edited"); assert text("h1") == "直した料理" and "玉ねぎ" in text() and "大さじ2" in text() and "3. 皿に盛る。" in text()
+        v = data()["recipes"][0]["versions"]; assert len(v) == 2 and v[1]["recipe"]["steps"][0] == dish()["steps"][0] and v[0]["recipe"] == dish()
+        pg.click("summary"); look("more"); act("see"); look("old"); act("restore"); assert "確認用の長い名前" in text("h1") and len(data()["recipes"][0]["versions"]) == 2
+        # 改訂版
         act("home"); clip(J(dish(title="改訂テスト"))); assert "同じidか料理名" in text(); look("same"); act("toChoice"); act("revise")
-        e = data()["recipes"][0]; assert (e["status"], len(e["versions"]), len(e["logs"]), e["chat_url"], len(data()["recipes"])) == ("定番", 4, 1, "https://claude.ai/chat/abc", 2)
-        assert "改訂テスト" in text("h1") and "まだ作っていません" in text(); look("revised")
-        act("see", e["versions"][0]["vid"]); look("old"); act("restore"); assert "確認用の長い名前" in text("h1") and len(data()["recipes"][0]["versions"]) == 4
-        act("home"); clip(J(dish())); act("next"); assert len(data()["recipes"]) == 2; clip(J(dish())); act("add"); assert len(data()["recipes"]) == 3
+        assert "改訂テスト" in text("h1") and (len(data()["recipes"]), len(data()["recipes"][0]["versions"])) == (2, 3)
+        act("home"); clip(J(dish(title="改訂テスト"))); act("next"); assert len(data()["recipes"]) == 2; clip(J(dish())); act("add"); assert len(data()["recipes"]) == 3
         # 共有。編集中なら先に聞く
-        act("edit", "basic"); pg.fill('[data-path="title"]', "書きかけ"); pg.evaluate("localStorage.shared = " + json.dumps(J(dish(id="s", title="共有の料理")))); pg.evaluate("onNative('shared', '')")
-        assert pg.is_visible("#ask"); act("ask", "no"); assert pg.input_value('[data-path="title"]') == "書きかけ"; assert pg.evaluate("appBack()") and pg.is_visible("#ask"); act("ask", "0")
+        act("edit"); pg.fill('[data-memo="title"]', "書きかけ"); pg.evaluate("localStorage.shared = " + json.dumps(J(dish(id="s", title="共有の料理")))); pg.evaluate("onNative('shared', '')")
+        assert pg.is_visible("#ask"); act("ask", "no"); assert pg.input_value('[data-memo="title"]') == "書きかけ"; assert pg.evaluate("appBack()") and pg.is_visible("#ask"); act("ask", "0")
         pg.evaluate("localStorage.shared = " + json.dumps(J(dish(id="s", title="共有の料理")))); pg.reload(); assert "共有の料理" in text("h1"); act("add"); assert len(data()["recipes"]) == 4
-        act("remove"); look("ask2"); act("ask", "no"); assert len(data()["recipes"]) == 4; act("remove"); act("ask", "0"); assert len(data()["recipes"]) == 3
+        pg.click("summary"); act("remove"); look("ask2"); act("ask", "no"); assert len(data()["recipes"]) == 4; act("remove"); act("ask", "0"); assert len(data()["recipes"]) == 3
         # バックアップ: 書き出し、統合、置き換えと退避
         full = pg.evaluate("localStorage.main"); act("backup"); act("export"); assert fake("calls")[-1][0] == "export"; act("pick")
         def picked(t): pg.evaluate("t => { fake.picked = t; onNative('picked', 'ok') }", t)
         picked("{}"); assert "読み込めません" in text("#toast"); picked(full.replace('"schema":1', '"schema":9')); assert "アプリの更新が必要" in text("#toast"); assert pg.evaluate("localStorage.main") == full
-        one = json.loads(full); one["recipes"] = one["recipes"][:1]; one["recipes"][0]["logs"] = []
+        one = json.loads(full); one["recipes"] = one["recipes"][:1]; kept = json.loads(full); kept["recipes"][0]["logs"] = [{"lid": "l", "vid": "v", "date": "2026-01-01", "changed": "", "note": "旧", "at": "x"}]; pg.evaluate("t => { localStorage.main = t }", json.dumps(kept, ensure_ascii=False)); full = json.dumps(kept, ensure_ascii=False); pg.reload(); act("home") if pg.locator('[data-act="home"]').count() else None; act("backup")
         picked(json.dumps(one, ensure_ascii=False)); look("load"); act("merge"); assert len(data()["recipes"]) == 3 and len(data()["recipes"][0]["logs"]) == 1
         act("backup"); picked(json.dumps(one, ensure_ascii=False)); act("replace"); assert len(data()["recipes"]) == 3; act("ask", "0"); assert len(data()["recipes"]) == 1
         act("backup"); look("backup"); act("openSaved"); act("replace"); act("ask", "0"); assert data()["recipes"] == json.loads(full)["recipes"]
