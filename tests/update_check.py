@@ -57,27 +57,23 @@ share(dish("update-a", "更新前の料理")); see("更新前の料理"); shot("
 sh("settings put system font_scale 1.3; settings put global always_finish_activities 1"); sh("input keyevent HOME"); time.sleep(3)
 sh(f"am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {PKG}/.MainActivity"); see("更新前の料理")
 sh("settings put global always_finish_activities 0; settings put system font_scale 1.0"); tap("保存する")
-tap("記録する"); tap("保存する"); until("記録の保存", lambda: "recipes.json" in sh(f"ls /data/data/{PKG}/files") and data()["recipes"][0]["logs"])
+until("1件目の保存", lambda: "recipes.json" in sh(f"ls /data/data/{PKG}/files") and data()["recipes"])
+if [n for n in nodes() if label(n) == "記録する"]:  # 1.0.6 までは調理記録があった。画面からなくしても、データは残す
+    tap("記録する"); tap("保存する"); until("記録の保存", lambda: data()["recipes"][0]["logs"]); print("前の版で調理記録も付けた")
 before = data(); assert before["recipes"][0]["versions"][0]["raw"].startswith("{"), "元のJSON"
 
 # 上書き更新
 adb("install", "-r", NEW); after_code = code()
 assert after_code > before_code, f"versionCode が増えていない: {before_code} から {after_code}"
 sh(f"am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {PKG}/.MainActivity"); see("更新前の料理"); shot("2_updated")
-after = data(); assert after["recipes"][0]["logs"] == before["recipes"][0]["logs"] and after["recipes"][0]["uid"] == before["recipes"][0]["uid"], "更新後のデータが違う"
-print(f"上書き更新 OK: versionCode {before_code} から {after_code}、レシピと調理記録が残った")
+after = data(); assert after["recipes"] == before["recipes"], "更新後のデータが違う"
+print(f"上書き更新 OK: versionCode {before_code} から {after_code}、データが全て残った")
 
 # 新しい版でも書き込める。起動中の共有も受け取れる
 share(dish("update-b", "更新後の料理")); see("更新後の料理"); tap("保存する"); until("2件目の保存", lambda: len(data()["recipes"]) == 2)
 print("起動中の共有と、更新後の保存 OK")
 
-# 調理モードの消灯防止とタイマー
-tap("調理を始める"); see("手順その1"); shot("3_cook")
-assert "KEEP_SCREEN_ON" in sh("dumpsys window windows"), "消灯防止が効いていない"
-sh("logcat -c", check=False); tap("5分のタイマーを始める"); time.sleep(5)
-assert "android.intent.action.SET_TIMER" in sh("logcat -d -b all", check=False), "時計アプリを呼べていない"
-print("消灯防止と、時計アプリの呼び出し OK"); shot("4_timer")
-sh(f"am force-stop {PKG}"); sh(f"am start -n {PKG}/.MainActivity"); see("更新前の料理"); assert "KEEP_SCREEN_ON" not in sh("dumpsys window windows")
+sh(f"am force-stop {PKG}"); sh(f"am start -n {PKG}/.MainActivity"); see("更新前の料理"); shot("3_list")
 
 # 端末のファイルへの書き出し
 sh("rm -f /sdcard/Download/recipe-box-*"); tap("バックアップ"); tap("ファイルに書き出す"); tap("SAVE", "Save", "保存")

@@ -9,8 +9,6 @@ import android.content.Intent;
 import android.content.res.Configuration;
 import android.net.Uri;
 import android.os.Bundle;
-import android.provider.AlarmClock;
-import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -25,7 +23,7 @@ import java.util.Date;
 import java.util.Locale;
 
 /**
- * assets/index.html を表示し、保存、共有の受け取り、ファイル、時計アプリとのやり取りを受け持つ。
+ * assets/index.html を表示し、保存、共有の受け取り、ファイルのやり取りを受け持つ。
  * データは WebView の localStorage ではなく、Store がアプリ専用フォルダに保存する。
  */
 public class MainActivity extends Activity {
@@ -252,27 +250,7 @@ public class MainActivity extends Activity {
             return open(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), IMPORT);
         }
 
-        /** 端末の時計アプリでタイマーを始める。画面はレシピのまま */
-        @JavascriptInterface
-        public boolean startTimer(int seconds, String label) {
-            return open(new Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, seconds)
-                    .putExtra(AlarmClock.EXTRA_MESSAGE, label).putExtra(AlarmClock.EXTRA_SKIP_UI, true), 0);
-        }
-
-        @JavascriptInterface
-        public boolean openUrl(String url) {
-            return url.startsWith("https://") && open(new Intent(Intent.ACTION_VIEW, Uri.parse(url)), 0);
-        }
-
-        @JavascriptInterface
-        public void keepScreenOn(boolean on) {
-            runOnUiThread(() -> {
-                if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            });
-        }
-
-        /** 時計アプリなどに移っている間に終了されても、同じ画面に戻すため */
+        /** 他のアプリに移っている間に終了されても、同じ画面に戻すため */
         @JavascriptInterface
         public void setRoute(String value) {
             route = value;

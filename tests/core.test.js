@@ -20,6 +20,8 @@ const sample = (over = {}) => ({
     { title: '混ぜる', text: '全体を混ぜる。', tool: '', temp_c: null, heat: '', timer_min: null }],
   tips: [], storage: '', constraint_check: { ok: true, notes: [] }, ...over,
 });
+// 1.0.6 で保存できた、今は画面に出さないデータ
+const old106 = vid => ({ status: '定番', chat_url: 'https://claude.ai/chat/x', logs: [{ lid: 'l1', vid, date: '2026-01-01', changed: '"引用" と\n改行', note: 'よい', at: '2026-01-01T00:00:00.000Z' }] });
 const errorsOf = over => C.validate(sample(over)).errors;
 const add = (s, r, at = T1) => C.addRecipe(s, r, JSON.stringify(r), at);
 
@@ -121,53 +123,74 @@ test('同じidか同じ料理名を見つける', () => {
   assert.equal(add(state, sample(), T2).state.recipes.length, 2);
 });
 
-test('同一idの更新で、旧版、記録、状態、URLを残し、旧版に戻せる', () => {
-  let { state: s, uid } = add(C.emptyState(), sample());
-  s = C.putLog(s, uid, { date: '2026-01-01', changed: '塩を減らした', note: 'よい' }, T1);
-  s = C.setStatus(s, uid, '定番', T1);
-  s = C.setUrl(s, uid, 'https://claude.ai/chat/x', T1);
-  const before = JSON.stringify(s), old = C.find(s, uid).current;
+test('同一idの更新で、前の内容も、1.0.6で付けた記録などのデータも残り、前の内容に戻せる', () => {
+  const { state: s, uid } = add(C.emptyState(), sample());
+  Object.assign(s.recipes[0], old106(s.recipes[0].current));
+  const before = JSON.stringify(s), first = C.find(s, uid).current;
   const s2 = C.revise(s, uid, sample({ title: 'テスト焼き改' }), 'raw2', T2);
   assert.equal(JSON.stringify(s), before, '元のデータは変えない');
   const e = C.find(s2, uid);
   assert.equal(s2.recipes.length, 1);
   assert.equal(C.recipeOf(e).title, 'テスト焼き改');
-  assert.deepEqual([e.status, e.chat_url, e.versions.length, e.logs.length, e.logs[0].vid], ['定番', 'https://claude.ai/chat/x', 2, 1, old]);
-  assert.equal(C.revisionUncooked(e), true);
-  const s3 = C.restore(s2, uid, old, T3);
+  assert.deepEqual([e.status, e.chat_url, e.versions.length, e.logs], ['定番', 'https://claude.ai/chat/x', 2, old106(first).logs]);
+  const s3 = C.restore(s2, uid, first, T3);
   assert.equal(C.recipeOf(C.find(s3, uid)).title, 'テスト焼き');
   assert.equal(C.find(s3, uid).versions.length, 2);
-  assert.equal(C.revisionUncooked(C.find(s3, uid)), false);
-  assert.equal(C.revisionUncooked(C.find(C.putLog(s2, uid, { date: '2026-01-02', changed: '', note: '' }, T3), uid)), false);
+  assert.ok(C.openState(JSON.stringify(s3)).state);
 });
 
-test('アプリ内の編集は新しい版になり、未知の項目も残る', () => {
-  let { state: s, uid } = add(C.emptyState(), sample({ future: 1 }));
-  const r = C.copy(C.recipeOf(C.find(s, uid)));
-  r.ingredients[1].amount = 1;
-  s = C.edit(s, uid, r, '材料を編集', T2);
-  const e = C.find(s, uid);
-  assert.equal(C.recipeOf(e).ingredients[1].amount, 1);
-  assert.equal(C.recipeOf(e).future, 1);
-  assert.equal(e.versions[0].recipe.ingredients[1].amount, 1.5);
-  assert.equal(C.revisionUncooked(e), false);
+const memoOf = (r, over) => C.fromMemo(r, { ...C.toMemo(r), ...over }).recipe;
+
+test('編集用の文章は、そのまま保存しても元のレシピと同じ', () => {
+  const r = sample({ future: 1 });
+  r.ingredients[0].extra = 'x';
+  const memo = C.toMemo(r);
+  assert.equal(memo.ingredients, '【買い足し】\n材料カブ 320g(4切れ)\n\n【常備食材】\n材料C 少々\n\n【調味料】\n調味料B 大さじ1.5');
+  assert.equal(memo.steps, '焼く\n両面を焼く。\nグリル / 中火 / 8分\n\n混ぜる\n全体を混ぜる。');
+  assert.deepEqual(memoOf(r, {}), r);
 });
 
-test('記録の追加、書き直し、削除。候補は試作済みになる', () => {
-  let { state: s, uid } = add(C.emptyState(), sample());
-  s = C.putLog(s, uid, { date: '2026-01-01', changed: '', note: 'A' }, T1);
-  s = C.putLog(s, uid, { date: '2026-02-01', changed: '', note: 'B' }, T2);
-  assert.equal(C.find(s, uid).status, '試作済み');
-  const { lid } = C.find(s, uid).logs[0];
-  s = C.putLog(s, uid, { lid, date: '2026-03-01', changed: '', note: 'A2' }, T3);
-  assert.deepEqual(C.logsNewFirst(C.find(s, uid)).map(l => l.note), ['A2', 'B']);
-  assert.equal(C.find(C.removeLog(s, uid, lid, T4), uid).logs.length, 1);
+test('文章を直した行だけが変わる', () => {
+  const r = sample({ future: 1 });
+  r.ingredients[0].extra = 'x';
+  const n = memoOf(r, { ingredients: '【買い足し】\n材料カブ 320g(4切れ)\n玉ねぎ 1個\n豆腐 ３００ｇ（１丁）\n【調味料】\n調味料B 大さじ2\n酢 大さじ1/2\n塩', steps: '焼く\n両面を焼く。\nグリル / 中火 / 8分\n\n\n皿に盛る。\n\n仕上げ\n混ぜる。\n弱火 / 3分' });
+  assert.deepEqual(n.ingredients.map(x => [x.group, x.name, x.amount, x.unit, x.note]), [
+    ['買い足し', '材料カブ', 320, 'g', '4切れ'], ['買い足し', '玉ねぎ', null, '', '1個'], ['買い足し', '豆腐', 300, 'g', '1丁'],
+    ['調味料', '調味料B', 2, '大さじ', ''], ['調味料', '酢', null, '', '大さじ1/2'], ['調味料', '塩', null, '', '']]);
+  assert.equal(n.ingredients[0].extra, 'x');
+  assert.deepEqual(n.steps[0], r.steps[0]);
+  assert.deepEqual(n.steps.slice(1).map(x => [x.title, x.text]), [['', '皿に盛る。'], ['仕上げ', '混ぜる。\n弱火 / 3分']]);
+  assert.equal(n.future, 1);
+  assert.equal(C.shoppingText(n), '材料カブ 320g(4切れ)\n玉ねぎ 1個\n豆腐 300g(1丁)');
+  // 直した内容を開いて保存し直しても変わらない
+  assert.deepEqual(memoOf(n, { title: n.title + ' ' }), n);
+  const again = C.toMemo(n);
+  assert.equal(C.toMemo(memoOf(n, { ingredients: again.ingredients + '\n' })).ingredients, again.ingredients);
+});
+
+test('ほかの欄の編集と、使えない内容', () => {
+  const r = sample();
+  const n = memoOf(r, { servings: '２人分', points: '要点だけ\n\n要点\n理由', tips: '一つ目\n\n二つ目', tags: '魚、 夏', storage: '冷蔵', summary: '' });
+  assert.deepEqual([n.servings, n.key_points, n.tips, n.tags, n.storage, n.summary], [{ amount: 2, unit: '人分' }, [{ point: '要点だけ', reason: '' }, { point: '要点', reason: '理由' }], ['一つ目', '二つ目'], ['魚', '夏'], '冷蔵', '']);
+  assert.equal(C.servings(memoOf(r, { servings: '' })), '');
+  assert.match(C.fromMemo(r, { ...C.toMemo(r), title: ' ' }).error, /料理名/);
+  assert.match(C.fromMemo(r, { ...C.toMemo(r), ingredients: '【その他】\nA' }).error, /【その他】は使えません/);
+  const empty = memoOf(r, { ingredients: '', steps: '', points: '' });
+  assert.deepEqual([empty.ingredients, empty.steps, empty.key_points], [[], [], []]);
+});
+
+test('アプリ内の編集は新しい版になる', () => {
+  const { state, uid } = add(C.emptyState(), sample());
+  const s = C.edit(state, uid, memoOf(sample(), { title: '直した' }), '編集', T2), e = C.find(s, uid);
+  assert.deepEqual(e.versions.map(v => v.recipe.title), ['テスト焼き', '直した']);
+  assert.equal(e.versions[1].root, e.versions[0].vid);
+  assert.ok(C.openState(JSON.stringify(s)).state);
 });
 
 test('書き出しと読み込みの往復', () => {
   let { state: s, uid } = add(C.emptyState(), sample({ future: '残る' }));
   s = C.revise(s, uid, sample({ title: '改' }), 'raw', T2);
-  s = C.putLog(s, uid, { date: '2026-01-02', changed: '"引用" と\n改行', note: '' }, T3);
+  Object.assign(C.find(s, uid), old106(C.find(s, uid).current));
   s = add(s, sample({ id: 'b', title: 'B' }), T4).state;
   const back = C.openState(JSON.stringify(s));
   assert.deepEqual(back, { state: s, migrated: false });
@@ -177,9 +200,12 @@ test('書き出しと読み込みの往復', () => {
 
 test('統合は、両方の版と記録を残し、状態は後で変えた方に合わせる', () => {
   const { state: base, uid } = add(C.emptyState(), sample());
-  let a = C.putLog(base, uid, { date: '2026-01-02', changed: '', note: 'a' }, T2);
-  let b = C.revise(base, uid, sample({ title: '改' }), 'raw', T2);
-  b = C.setStatus(C.putLog(b, uid, { date: '2026-01-03', changed: '', note: 'b' }, T3), uid, '定番', T3);
+  const log = (note, at) => ({ lid: note, vid: base.recipes[0].current, date: '2026-01-02', changed: '', note, at });
+  const a = C.copy(base);
+  a.recipes[0].logs.push(log('a', T2));
+  let b = C.revise(base, uid, sample({ title: '改' }), 'raw', T3);
+  b.recipes[0].logs.push(log('b', T3));
+  b.recipes[0].status = '定番';
   b = add(b, sample({ id: 'b', title: 'B' }), T3).state;
   for (const m of [C.merge(a, b), C.merge(b, a)]) {
     const e = C.find(m, uid);
@@ -206,42 +232,16 @@ test('旧データは順に移行してから検査する', () => {
   assert.match(C.openState(v1, {}, 2).error, /変換できません/);
 });
 
-test('検索、絞り込み、並べ替え', () => {
+test('検索。新しく取り込んだ順', () => {
   let s = add(C.emptyState(), sample(), T1).state;
-  let r = add(s, sample({ id: 'b', title: 'スープ', category: '汁物', tags: ['温かい'], tested: '試作済み' }), T2); s = r.state;
-  s = add(s, sample({ id: 'c', title: 'サラダ', category: '副菜' }), T3).state;
-  const names = o => C.list(s, o).map(e => C.recipeOf(e).title);
+  s = add(s, sample({ id: 'b', title: 'スープ', tags: ['温かい'] }), T2).state;
+  s = add(s, sample({ id: 'c', title: 'サラダ' }), T3).state;
+  const names = q => C.list(s, q).map(e => C.recipeOf(e).title);
   assert.deepEqual(names(), ['サラダ', 'スープ', 'テスト焼き']);
-  assert.deepEqual(names({ q: 'すーぷ' }), ['スープ']);
-  assert.deepEqual(names({ q: '温かい かぶ' }), ['スープ']);
-  assert.equal(names({ q: 'ザイリョウカブ' }).length, 0);
-  assert.equal(names({ q: '材料かぶ' }).length, 3);
-  assert.deepEqual(names({ status: '候補', category: '副菜' }), ['サラダ']);
-  s = C.putLog(s, s.recipes[0].uid, { date: '2026-01-01', changed: '', note: '' }, T4);
-  s = C.putLog(s, s.recipes[1].uid, { date: '2026-01-05', changed: '', note: '' }, T4);
-  assert.deepEqual(names({ sort: 'cooked' }), ['スープ', 'テスト焼き', 'サラダ']);
-});
-
-test('倍率と買い足しのコピー', () => {
-  const r = sample();
-  assert.equal(C.amount(r.ingredients[0], 1.5), '480g');
-  assert.equal(C.amount(r.ingredients[1], 0.5), '大さじ0.75');
-  assert.equal(C.amount(r.ingredients[2], 2), '');
-  assert.equal(C.amount({ amount: 0.1, unit: 'g' }, 0.01), '0.01未満g');
-  assert.equal(C.servings(r, 1.5), '6人分');
-  assert.equal(C.shoppingText(r), '材料カブ 320g(4切れ)');
-  assert.equal(C.shoppingText(r, 2), '材料カブ 640g(元の分量で4切れ)');
-  assert.deepEqual(['1.25', '１．５', '.5', '0', '-1', 'abc', '', '101'].map(C.parseScale), [1.25, 1.5, 0.5, 0, 0, 0, 0, 0]);
-});
-
-test('相談用の文章に、今のレシピと全部の記録が入る', () => {
-  let { state: s, uid } = add(C.emptyState(), sample());
-  s = C.putLog(s, uid, { date: '2026-01-01', changed: '塩を減らした', note: '薄い' }, T1);
-  s = C.revise(s, uid, sample({ title: '改' }), 'raw', T2);
-  s = C.putLog(s, uid, { date: '2026-01-03', changed: '', note: 'よい' }, T3);
-  const t = C.consultText(C.find(s, uid));
-  assert.equal(C.extract(t)[0].data.title, '改');
-  assert.ok(t.includes('2026-01-03(今の版)') && t.includes('2026-01-01(2026-01-01の旧版)') && t.includes('塩を減らした'));
+  assert.deepEqual(names('すーぷ'), ['スープ']);
+  assert.deepEqual(names('温かい かぶ'), ['スープ']);
+  assert.equal(names('材料かぶ').length, 3);
+  assert.equal(names('ない').length, 0);
 });
 
 test('リポジトリの文字はCP932にあるものだけ', () => {

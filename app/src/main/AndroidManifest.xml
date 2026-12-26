@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- 時計アプリにタイマーを頼むため。通信はしないので INTERNET は付けない -->
-    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <!-- 権限は使わない。通信もしないので INTERNET は付けない -->
 
     <!-- singleTask: 共有で2つ目の画面が開き、古いデータで上書きするのを防ぐ -->
     <application
