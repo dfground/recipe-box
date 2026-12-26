@@ -1,6 +1,6 @@
 """エミュレータで、前の版から上書き更新してもデータが残ることを確かめる。
 実行: python3 tests/update_check.py 前の版.apk 新しい版.apk [画像の保存先]
-adb root が使えるエミュレータ(google_apis)が1台つながっていること。アプリを入れ直すので実機では使わない。"""
+adb root が使えるエミュレータが1台つながっていること。アプリを入れ直すので実機では使わない。"""
 import json, os, re, shlex, subprocess, sys, time
 import xml.etree.ElementTree as ET
 
