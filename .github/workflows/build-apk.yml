@@ -48,9 +48,14 @@ jobs:
           # 貼り付けで混じった改行や空白を除く
           export STORE_PASSWORD=$(printf '%s' "$STORE_PASSWORD" | tr -d '[:space:]')
           echo "::add-mask::$STORE_PASSWORD"
-          if ! printf '%s' "$KS_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/release.p12" 2>/dev/null ||
-             ! keytool -exportcert -alias recipebox -keystore "$RUNNER_TEMP/release.p12" -storepass:env STORE_PASSWORD -file "$RUNNER_TEMP/cert" >/dev/null 2>&1; then
-            echo "::error::署名鍵を読めません。2つの値が入れ替わっていないか、途中で切れていないか確かめてください。"
+          KS_BASE64=$(printf '%s' "$KS_BASE64" | tr -d '[:space:]')
+          if ! printf '%s' "$KS_BASE64" | base64 -d > "$RUNNER_TEMP/release.p12" 2>/dev/null ||
+             ! openssl asn1parse -inform DER -in "$RUNNER_TEMP/release.p12" >/dev/null 2>&1; then
+            echo "::error::SIGNING_KEYSTORE_BASE64 の値が鍵ファイルの形ではありません(${#KS_BASE64}文字)。別の値か、途中で切れています。"
+            exit 1
+          fi
+          if ! keytool -exportcert -alias recipebox -keystore "$RUNNER_TEMP/release.p12" -storepass:env STORE_PASSWORD -file "$RUNNER_TEMP/cert" >/dev/null 2>&1; then
+            echo "::error::SIGNING_KEYSTORE_BASE64 は鍵ファイルの形ですが(${#KS_BASE64}文字)、SIGNING_STORE_PASSWORD では開けません。2つの値の組み合わせを確かめてください。"
             exit 1
           fi
           echo "SIGNING_KEYSTORE_PATH=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
