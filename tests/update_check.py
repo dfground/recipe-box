@@ -89,9 +89,11 @@ for _ in range(8):
     ys = [list(map(int, re.findall(r"\d+", n["bounds"]))) for n in nodes() if label(n) == "元のチャットを開く"]
     if ys and ys[0][3] - ys[0][1] > 30 and ys[0][3] < 500: break  # 下のボタンの列に隠れない位置まで動かす
     sh("input swipe 160 420 160 160 300"); time.sleep(1)
-sh("logcat -c", check=False); tap("元のチャットを開く"); time.sleep(4)
-log = [l for l in sh("logcat -d", check=False).splitlines() if "android.intent.action.VIEW" in l and "claude.ai" in l]
-assert log, "元のチャットを開く呼び出しがない"; print("元のチャットを開く呼び出し OK"); shot("4_chat")
+print("https を開けるアプリ:", sh("cmd package query-activities --brief -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d " + CHAT, check=False).split())
+sh("logcat -c", check=False); tap("元のチャットを開く"); time.sleep(2); shot("4_chat"); shown = [label(n) for n in nodes() if label(n)]
+log = [l for l in sh("logcat -d -b all", check=False).splitlines() if "android.intent.action.VIEW" in l]
+if not any("claude.ai" in l for l in log): sys.exit(f"元のチャットを開く呼び出しがない: 画面 {shown} 記録 {log}")
+print("元のチャットを開く呼び出し OK")
 sh(f"am force-stop {PKG}"); sh(f"am start -n {PKG}/.MainActivity"); see("更新前の料理"); shot("3_list")
 
 # 端末のファイルへの書き出し
