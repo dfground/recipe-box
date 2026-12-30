@@ -8,6 +8,7 @@ OLD, NEW = sys.argv[1:3]
 OUT = sys.argv[3] if len(sys.argv) > 3 else None
 PKG = "com.dfground.recipebox"
 FILE = f"/data/data/{PKG}/files/recipes.json"
+CHAT = "https://claude.ai/chat/update-check"
 WAIT = int(os.environ.get("WAIT", "90"))
 
 def adb(*a, check=True):
@@ -37,6 +38,12 @@ def tap(*texts):
     x0, y0, x1, y1 = map(int, re.findall(r"\d+", n["bounds"])); sh(f"input tap {(x0 + x1) // 2} {(y0 + y1) // 2}"); time.sleep(1)
 def data():
     return json.loads(sh(f"cat {FILE}"))
+def plain(d):
+    """source 以外の内容。保存データの移行で source だけが付くため"""
+    d = json.loads(json.dumps(d["recipes"]))
+    for r in d:
+        for v in r["versions"]: v["recipe"].pop("source", None)
+    return d
 def code(): return int(re.search(r"versionCode=(\d+)", sh(f"dumpsys package {PKG}")).group(1))
 def share(r):
     text = "できました\n```json\n" + json.dumps(r, ensure_ascii=False) + "\n```"
@@ -44,7 +51,7 @@ def share(r):
 def dish(id, title):
     return {"format": "recipe-box", "version": 1, "id": id, "title": title, "summary": "", "category": "その他", "tags": [], "servings": {"amount": 2, "unit": "人分"},
             "time": {"work_min": None, "total_min": None}, "tested": "未試作", "key_points": [], "ingredients": [{"group": "買い足し", "name": "材料A", "amount": 100, "unit": "g", "note": ""}],
-            "steps": [{"title": "手順その1", "text": "混ぜる。", "tool": "", "temp_c": None, "heat": "", "timer_min": 5}], "tips": [], "storage": "", "constraint_check": {"ok": True, "notes": []}}
+            "steps": [{"title": "手順その1", "text": "混ぜる。", "tool": "", "temp_c": None, "heat": "", "timer_min": 5}], "tips": [], "storage": "", "constraint_check": {"ok": True, "notes": []}, "source": {"chat_url": CHAT, "chat_title": "確認用のチャット"}}
 
 adb("root", check=False); time.sleep(3); adb("wait-for-device")
 sh("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0")
@@ -66,13 +73,25 @@ before = data(); assert before["recipes"][0]["versions"][0]["raw"].startswith("{
 adb("install", "-r", NEW); after_code = code()
 assert after_code > before_code, f"versionCode が増えていない: {before_code} から {after_code}"
 sh(f"am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {PKG}/.MainActivity"); see("更新前の料理"); shot("2_updated")
-after = data(); assert after["recipes"] == before["recipes"], "更新後のデータが違う"
+after = data(); assert plain(after) == plain(before), "更新後のデータが違う"
+assert all(v["recipe"]["source"] == {"chat_url": CHAT, "chat_title": "確認用のチャット"} for r in after["recipes"] for v in r["versions"]), "元のチャットが引き継がれていない"
+if before["schema"] < after["schema"]:
+    kept = sh(f"cat /data/data/{PKG}/files/saved/*.json"); assert json.loads(kept) == before, "移行前のデータが退避されていない"; print(f"保存データの移行 OK: schema {before['schema']} から {after['schema']}、移行前のデータも退避")
 print(f"上書き更新 OK: versionCode {before_code} から {after_code}、データが全て残った")
 
 # 新しい版でも書き込める。起動中の共有も受け取れる
 share(dish("update-b", "更新後の料理")); see("更新後の料理"); tap("保存する"); until("2件目の保存", lambda: len(data()["recipes"]) == 2)
 print("起動中の共有と、更新後の保存 OK")
 
+
+# 元のチャットを、端末の標準の方法で開く
+for _ in range(8):
+    ys = [list(map(int, re.findall(r"\d+", n["bounds"]))) for n in nodes() if label(n) == "元のチャットを開く"]
+    if ys and ys[0][3] - ys[0][1] > 30 and ys[0][3] < 500: break  # 下のボタンの列に隠れない位置まで動かす
+    sh("input swipe 160 420 160 160 300"); time.sleep(1)
+sh("logcat -c", check=False); tap("元のチャットを開く"); time.sleep(4)
+log = [l for l in sh("logcat -d", check=False).splitlines() if "android.intent.action.VIEW" in l and "claude.ai" in l]
+assert log, "元のチャットを開く呼び出しがない"; print("元のチャットを開く呼び出し OK"); shot("4_chat")
 sh(f"am force-stop {PKG}"); sh(f"am start -n {PKG}/.MainActivity"); see("更新前の料理"); shot("3_list")
 
 # 端末のファイルへの書き出し

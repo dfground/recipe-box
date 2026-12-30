@@ -250,6 +250,13 @@ public class MainActivity extends Activity {
             return open(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), IMPORT);
         }
 
+        /** 元のチャットを、端末の標準の方法(ブラウザかClaudeアプリ)で開く */
+        @JavascriptInterface
+        public boolean openUrl(String url) {
+            return url != null && url.startsWith("https://claude.ai/chat/")
+                    && open(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE), 0);
+        }
+
         /** 他のアプリに移っている間に終了されても、同じ画面に戻すため */
         @JavascriptInterface
         public void setRoute(String value) {

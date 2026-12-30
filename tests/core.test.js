@@ -18,7 +18,7 @@ const sample = (over = {}) => ({
   steps: [
     { title: '焼く', text: '両面を焼く。', tool: 'グリル', temp_c: null, heat: '中火', timer_min: 8 },
     { title: '混ぜる', text: '全体を混ぜる。', tool: '', temp_c: null, heat: '', timer_min: null }],
-  tips: [], storage: '', constraint_check: { ok: true, notes: [] }, ...over,
+  tips: [], storage: '', constraint_check: { ok: true, notes: [] }, source: { chat_url: null, chat_title: '' }, ...over,
 });
 // 1.0.6 で保存できた、今は画面に出さないデータ
 const old106 = vid => ({ status: '定番', chat_url: 'https://claude.ai/chat/x', logs: [{ lid: 'l1', vid, date: '2026-01-01', changed: '"引用" と\n改行', note: 'よい', at: '2026-01-01T00:00:00.000Z' }] });
@@ -59,7 +59,7 @@ test('壊れたJSONは場所を日本語で示す', () => {
 });
 
 test('必須項目の欠落を、項目名つきで示す', () => {
-  for (const k of Object.keys(sample())) {
+  for (const k of Object.keys(sample()).filter(k => k !== 'source')) {
     const r = sample(); delete r[k];
     const { errors } = C.validate(r);
     assert.equal(errors.length, 1, k);
@@ -222,14 +222,96 @@ test('読めないデータ、新しいデータは、空として扱わずエ�
     const o = C.openState(t);
     assert.ok(o.error && !o.state, t.slice(0, 40));
   }
-  assert.equal(C.openState(good.replace('"schema":1', '"schema":2')).newer, true);
+  assert.equal(C.openState(good.replace('"schema":2', '"schema":3')).newer, true);
 });
 
 test('旧データは順に移行してから検査する', () => {
-  const v1 = JSON.stringify(add(C.emptyState(), sample()).state);
-  const o = C.openState(v1, { 1: s => ({ ...s, a: 1 }), 2: s => ({ ...s, b: s.a + 1 }) }, 3);
-  assert.deepEqual([o.migrated, o.state.schema, o.state.b, o.state.recipes.length], [true, 3, 2, 1]);
-  assert.match(C.openState(v1, {}, 2).error, /変換できません/);
+  const now = JSON.stringify(add(C.emptyState(), sample()).state);
+  const o = C.openState(now, { 2: s => ({ ...s, a: 1 }), 3: s => ({ ...s, b: s.a + 1 }) }, 4);
+  assert.deepEqual([o.migrated, o.state.schema, o.state.b, o.state.recipes.length], [true, 4, 2, 1]);
+  assert.match(C.openState(now, {}, 3).error, /変換できません/);
+});
+
+const CHAT = 'https://claude.ai/chat/';
+const src = (chat_url, chat_title = '') => ({ chat_url, chat_title });
+const without = r => { const { source, ...rest } = r; return rest; };
+
+test('元のチャットのURLは https://claude.ai/chat/ で始まるものだけ', () => {
+  for (const ok of [CHAT + 'abc-123', ' ' + CHAT + 'abc?x=1#y ']) assert.equal(C.chatUrl(ok), ok.trim());
+  for (const ng of [CHAT, 'http://claude.ai/chat/a', 'https://claude.ai/share/a', 'https://claude.ai.example.com/chat/a', 'https://example.com/?' + CHAT + 'a', 'javascript:alert(1)//' + CHAT + 'a', CHAT + 'a b', CHAT + 'a"b', CHAT + 'a\nb', '', null, undefined, 5, {}]) assert.equal(C.chatUrl(ng), null, String(ng));
+});
+
+test('source の取り込み。なくても、不正でも、取り込みは止めない', () => {
+  const got = r => { assert.deepEqual(C.validate(r), { newer: 0, errors: [] }); const { state, uid } = add(C.emptyState(), r); assert.ok(C.openState(JSON.stringify(state)).state); return C.recipeOf(C.find(state, uid)).source; };
+  assert.deepEqual(got(sample({ source: src(CHAT + 'a', '題名') })), src(CHAT + 'a', '題名'));
+  assert.deepEqual(got(without(sample())), src(null));
+  assert.deepEqual(got(sample({ source: null })), src(null));
+  assert.deepEqual(got(sample({ source: src('https://example.com/a', '題名') })), src(null, '題名'));
+  assert.deepEqual(got(sample({ source: { chat_url: 5, chat_title: 5 } })), src(null));
+  const bad = v => C.readSource(v).bad;
+  assert.deepEqual([undefined, null, src(null), src(''), src(CHAT + 'a'), src('https://example.com/a'), src(5)].map(bad), [false, false, false, false, false, true, true]);
+  // 元のJSONは書かれていたとおりに残る
+  const r = sample({ source: src('https://example.com/a') });
+  assert.equal(add(C.emptyState(), r).state.recipes[0].versions[0].raw, JSON.stringify(r));
+});
+
+test('同じidの更新。URLがなければ今のURLを残し、旧版には旧版のURLを残す', () => {
+  const { state: s, uid } = add(C.emptyState(), sample({ source: src(CHAT + 'old', '前の題名') }));
+  const after = (r, from = s) => { const e = C.find(C.revise(from, uid, r, 'raw', T2), uid); assert.deepEqual(e.versions[0].recipe.source, C.recipeOf(C.find(from, uid)).source); return C.recipeOf(e).source; };
+  for (const r of [without(sample()), sample(), sample({ source: null }), sample({ source: src(null, '別の題名') }), sample({ source: src('https://example.com/a') })]) assert.deepEqual(after(r), src(CHAT + 'old', '前の題名'));
+  assert.deepEqual(after(sample({ source: src(CHAT + 'new', '新しい題名') })), src(CHAT + 'new', '新しい題名'));
+  const s2 = C.revise(s, uid, sample({ source: src(CHAT + 'new') }), 'raw', T2), first = C.find(s2, uid).versions[0].vid;
+  assert.deepEqual(C.find(s2, uid).versions.map(v => v.recipe.source.chat_url), [CHAT + 'old', CHAT + 'new']);
+  assert.equal(C.recipeOf(C.find(C.restore(s2, uid, first, T3), uid)).source.chat_url, CHAT + 'old');
+  const none = add(C.emptyState(), without(sample()));
+  assert.deepEqual(C.recipeOf(C.find(C.revise(none.state, none.uid, sample({ source: src(null, '題名だけ') }), 'raw', T2), none.uid)).source, src(null, '題名だけ'));
+});
+
+test('元のチャットの手動での編集', () => {
+  const r = sample({ source: src(CHAT + 'a', '題名') });
+  assert.deepEqual(memoOf(r, {}), r);
+  assert.deepEqual(memoOf(r, { chat_url: ' ' + CHAT + 'b ', chat_title: ' 新 ' }).source, src(CHAT + 'b', '新'));
+  assert.deepEqual(memoOf(r, { chat_url: '' }).source, src(null, '題名'));
+  assert.match(C.fromMemo(r, { ...C.toMemo(r), chat_url: 'https://example.com/a' }).error, /https:\/\/claude\.ai\/chat\//);
+  assert.deepEqual(r.source, src(CHAT + 'a', '題名'));
+});
+
+/** 1.0.8 までの保存データの見本(schema 1)。source は知らない項目として残っていただけ */
+function schema1(url) {
+  const { state: s, uid } = add(C.emptyState(), sample({ future: '残る' }));
+  const s2 = C.edit(s, uid, sample({ title: '編集後' }), '編集', T2), e = s2.recipes[0];
+  Object.assign(e, old106(e.versions[0].vid), { chat_url: url });
+  for (const v of e.versions) v.recipe = without(v.recipe);
+  s2.schema = 1;
+  return s2;
+}
+
+test('schema 1 からの移行。データを消さず、手入力のURLを引き継ぐ', () => {
+  const old = schema1(CHAT + 'manual');
+  old.recipes[0].versions[1].recipe.source = src(CHAT + 'own', '題名');
+  const o = C.openState(JSON.stringify(old));
+  assert.deepEqual([o.migrated, o.state.schema], [true, 2]);
+  assert.deepEqual(o.state.recipes[0].versions.map(v => v.recipe.source), [src(CHAT + 'manual'), src(CHAT + 'own', '題名')]);
+  // source と schema 以外は、移行の前後で同じ
+  const strip = s => { const c = C.copy(s); delete c.schema; for (const e of c.recipes) for (const v of e.versions) delete v.recipe.source; return c; };
+  assert.deepEqual(strip(o.state), strip(old));
+  // 受け付けない形のURLでも、元の値は残る
+  const x = C.openState(JSON.stringify(schema1('https://claude.ai/share/x'))).state.recipes[0];
+  assert.deepEqual([x.chat_url, x.versions[0].recipe.source], ['https://claude.ai/share/x', src(null)]);
+  // 移行したものは、もう一度開いても変わらない
+  assert.deepEqual(C.openState(JSON.stringify(o.state)), { state: o.state, migrated: false });
+});
+
+test('バックアップの往復と統合に source が含まれる。旧形式のバックアップも読める', () => {
+  const { state: s, uid } = add(C.emptyState(), sample({ source: src(CHAT + 'a', '題名') }));
+  const s2 = C.revise(s, uid, sample({ source: src(CHAT + 'b', '改') }), 'raw', T2);
+  const back = C.openState(JSON.stringify(s2)).state;
+  assert.deepEqual(back, s2);
+  for (const m of [C.merge(s, back), C.merge(C.emptyState(), back)]) assert.deepEqual(m.recipes[0].versions.map(v => v.recipe.source), [src(CHAT + 'a', '題名'), src(CHAT + 'b', '改')]);
+  const old = C.openState(JSON.stringify(schema1(CHAT + 'manual'))).state;
+  const m = C.merge(s2, old);
+  assert.equal(m.recipes.length, 2);
+  assert.ok(C.openState(JSON.stringify(m)).state);
 });
 
 test('検索。新しく取り込んだ順', () => {
