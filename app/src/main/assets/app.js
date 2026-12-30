@@ -78,7 +78,8 @@
 
   /* レシピの中身 ----------------------------------------------------------- */
 
-  function recipeHtml(r) {
+  /** vid: 元のチャットを開くボタンを付ける版。取り込みの確認画面では付けない */
+  function recipeHtml(r, vid) {
     const part = (title, body) => body ? `<section><h2>${title}</h2>${body}</section>` : '';
     const row = x => { const a = C.amount(x); return `<div class="ing"><span>${h(x.name)}</span><b>${h(a || x.note)}</b>${a && x.note ? `<small>${h(x.note)}</small>` : ''}</div>`; };
     const groups = C.GROUPS.map(g => {
@@ -87,10 +88,12 @@
     }).join('');
     const t = r.time, facts = [C.servings(r), typeof t.work_min === 'number' ? '作業' + t.work_min + '分' : '', typeof t.total_min === 'number' ? '合計' + t.total_min + '分' : ''].filter(Boolean).join(' / ');
     const step = (s, i) => `<div class="step">${s.title ? `<b>${i + 1}. ${h(s.title)}</b><div class="pre">${h(s.text)}</div>` : `<div class="pre">${i + 1}. ${h(s.text)}</div>`}<div class="sub">${h(C.stepFacts(s))}</div></div>`;
+    const { chat_url: url, chat_title: chat } = C.readSource(r.source).source;
     return `<h1>${h(r.title)}</h1>${r.summary ? `<p class="pre">${h(r.summary)}</p>` : ''}${facts ? `<p class="sub">${h(facts)}</p>` : ''}
       ${part('ポイント', r.key_points.map(k => `<div class="step"><b>${h(k.point)}</b><div class="pre">${h(k.reason)}</div></div>`).join(''))}
       ${part('材料', groups)}${part('作り方', r.steps.map(step).join(''))}
       ${part('コツと保存', (r.tips.length ? `<ul>${r.tips.map(x => `<li>${h(x)}</li>`).join('')}</ul>` : '') + (r.storage ? `<p class="pre">保存: ${h(r.storage)}</p>` : ''))}
+      ${part('元のチャット', (chat ? `<p>${h(chat)}</p>` : '') + (url ? vid ? btn('openChat', '元のチャットを開く', 'wide', vid) : `<p class="sub">${h(url)}</p>` : ''))}
       ${r.tags.length ? `<p class="tags">${r.tags.map(x => `<span class="tag">${h(x)}</span>`).join('')}</p>` : ''}`;
   }
 
@@ -119,7 +122,7 @@
     recipe: () => {
       const e = entry(), r = C.recipeOf(e), old = e.versions.filter(v => v.vid !== e.current).reverse();
       return {
-        html: `${top('home', '一覧へ')}${recipeHtml(r)}
+        html: `${top('home', '一覧へ')}${recipeHtml(r, e.current)}
           <details><summary>その他</summary>${old.map(v => btn('see', '以前の内容 ' + verName(v), 'wide', v.vid)).join('')}${btn('remove', 'このレシピを削除', 'wide red')}</details>`,
         bar: (C.shoppingText(r) ? btn('copyBuy', '買い足しをコピー') : '') + btn('edit', '編集', 'main'),
       };
@@ -127,7 +130,7 @@
 
     old: () => {
       const v = C.version(entry(), route.vid);
-      return { html: `${top('open', '戻る', route.uid)}<p class="note">以前の内容です(${h(verName(v))})</p>${recipeHtml(v.recipe)}`, bar: btn('restore', 'この内容に戻す', 'main', v.vid) };
+      return { html: `${top('open', '戻る', route.uid)}<p class="note">以前の内容です(${h(verName(v))})</p>${recipeHtml(v.recipe, v.vid)}`, bar: btn('restore', 'この内容に戻す', 'main', v.vid) };
     },
 
     /* 手書きのメモのように、1つの画面で全部を文章として直す */
@@ -138,7 +141,8 @@
       return {
         html: `${top('back', '戻る')}${route.error ? `<p class="note red" id="errors">${h(route.error)}</p>` : ''}${line('title', '料理名')}${area('summary', 'ひとこと')}${line('servings', '何人分')}
           ${area('points', 'ポイント', '1行目に要点、次の行に理由。間は1行空ける')}${area('ingredients', '材料', '1行に1つ。例: 醤油 大さじ1.5')}${area('steps', '作り方', '手順の間は1行空ける')}
-          ${area('tips', 'コツ', '1行に1つ')}${area('storage', '保存')}${line('tags', 'タグ(空白で区切る)')}`,
+          ${area('tips', 'コツ', '1行に1つ')}${area('storage', '保存')}${line('tags', 'タグ(空白で区切る)')}
+          ${line('chat_url', '元のチャットのURL')}${line('chat_title', '元のチャットの題名')}`,
         bar: btn('saveEdit', '保存する', 'main'),
       };
     },
@@ -201,7 +205,9 @@
       return stop('形式に誤りがあります', `<p>まだ保存していません。</p><ul>${res.errors.map(e => `<li>${h(e)}</li>`).join('')}</ul><p>下のボタンでコピーし、Claudeのチャットに貼ると直してもらえます。</p>`, btn('copyFix', 'Claudeに直してもらう文章をコピー', 'main two'));
     }
     const same = C.findSame(state, it.data);
-    const body = many + '<p class="note">まだ保存していません。内容を確かめてください</p>' + recipeHtml(it.data);
+    const src = C.readSource(it.data.source);
+    const body = many + '<p class="note">まだ保存していません。内容を確かめてください</p>'
+      + (src.bad ? '<p class="note red">元のチャットのURLが https://claude.ai/chat/ で始まる正しいURLではないため、URLは取り込みません。更新の場合は、今のURLを残します</p>' : '') + recipeHtml(it.data);
     if (!same.length) return { html: body, bar: btn('next', skip) + btn('add', '保存する', 'main two') };
     return {
       html: body + `<section><h2>同じidか料理名のレシピがあります</h2>${same.map(e => `${btn('revise', '改訂版として更新', 'wide main', e.uid)}<p class="sub">「${h(C.recipeOf(e).title)}」を更新します。前の内容は残り、戻せます。</p>`).join('')}
@@ -272,6 +278,7 @@
     copyBuy: () => copyText(C.shoppingText(C.recipeOf(entry())), '買い足しをコピーしました'),
     edit: () => go({ v: 'edit', uid: route.uid }),
     saveEdit,
+    openChat: vid => { if (!A.openUrl(C.version(entry(), vid).recipe.source.chat_url)) say('チャットを開けませんでした'); },
     see: vid => go({ v: 'old', uid: route.uid, vid }),
     restore: vid => { if (save(C.restore(state, route.uid, vid, now()))) { go(here()); say('この内容に戻しました'); } },
     remove: () => {

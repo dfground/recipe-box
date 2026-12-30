@@ -6,7 +6,7 @@
   const FORMAT = 'recipe-box';
   const BACKUP = 'recipe-box-backup';
   const RECIPE_VERSION = 1;
-  const SCHEMA = 1;
+  const SCHEMA = 2;
   const CATEGORIES = ['主菜', '副菜', '汁物', '主食', '菓子', 'その他'];
   const TESTED = ['未試作', '試作済み'];
   const GROUPS = ['買い足し', '例外使用', '常備食材', '調味料'];
@@ -15,7 +15,16 @@
 
   /* 保存データの移行。SCHEMA を増やしたら、MIGRATIONS[旧番号] に「旧データを次の番号の形にする関数」を足し、
      tests/core.test.js に旧データの見本とテストを足す。 */
-  const MIGRATIONS = {};
+  const MIGRATIONS = {
+    // 元のチャットを版ごとに持つ。1.0.6で手入力したURL(chat_url)は、自分のURLがない版に写す。chat_url 自体も消さない
+    1: s => {
+      for (const e of s.recipes) for (const v of e.versions) {
+        const own = readSource(v.recipe.source).source;
+        v.recipe.source = own.chat_url ? own : { ...own, chat_url: chatUrl(e.chat_url) };
+      }
+      return s;
+    },
+  };
 
   const RULES = [
     '全項目を必ず出力し、該当がなければ空文字、空配列、nullのいずれかにする',
@@ -28,11 +37,27 @@
     '数値の欄(amount、work_min、total_min、temp_c、timer_min)には数値だけを入れる("8-10" や "約15" は不可)。不明ならnull',
     'timer_min は時間に幅があれば短い方。幅はtextに書く',
     'heat: 弱火 / 中火 / 強火 等。該当しなければ空文字',
+    'source: 元のチャット。chat_url は https://claude.ai/chat/ で始まるURL、分からなければ推測せずnull。chat_title は文字列',
   ];
 
   const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
   const copy = v => JSON.parse(JSON.stringify(v));
   const newId = () => root.crypto.randomUUID();
+
+  /* 元のチャット ------------------------------------------------------------ */
+
+  /** 開いてよいURLならそのまま、違えば null */
+  function chatUrl(v) {
+    const t = typeof v === 'string' ? v.trim() : '';
+    return /^https:\/\/claude\.ai\/chat\/[\w\-./?=&#%~]+$/.test(t) ? t : null;
+  }
+
+  /** 取り込むJSONの source を読む。項目がなくてもよい。bad は、URLが書いてあるのに使えないとき true */
+  function readSource(v) {
+    const s = isObj(v) ? v : {};
+    const url = chatUrl(s.chat_url), none = s.chat_url == null || s.chat_url === '';
+    return { source: { chat_url: url, chat_title: typeof s.chat_title === 'string' ? s.chat_title.trim() : '' }, bad: !url && !none };
+  }
 
   /* 取り出し --------------------------------------------------------------- */
 
@@ -218,6 +243,7 @@
       for (const v of e.versions) {
         const r = isObj(v) && v.recipe;
         if (!isObj(r) || typeof v.vid !== 'string' || typeof v.root !== 'string' || typeof v.at !== 'string' || typeof v.label !== 'string' || typeof r.id !== 'string' || typeof r.title !== 'string' || !isObj(r.servings) || !isObj(r.time) ||
+          !isObj(r.source) || !(r.source.chat_url === null || typeof r.source.chat_url === 'string') || typeof r.source.chat_title !== 'string' ||
           ![r.tags, r.tips].every(a => arr(a)) || ![r.key_points, r.ingredients, r.steps].every(a => arr(a) && a.every(isObj))) return at + 'の内容が読めません';
       }
       if (!arr(e.logs) || !e.logs.every(l => isObj(l) && typeof l.lid === 'string' && typeof l.vid === 'string' && typeof l.date === 'string' && typeof l.at === 'string' && typeof l.changed === 'string' && typeof l.note === 'string')) return at + 'の調理記録が読めません';
@@ -256,9 +282,11 @@
   /** 同じidか同じ料理名のレシピ */
   const findSame = (s, r) => s.recipes.filter(e => recipeOf(e).id === r.id || norm(recipeOf(e).title).trim() === norm(r.title).trim());
 
-  function importVersion(r, raw, now) {
-    const vid = newId();
-    return { vid, root: vid, at: now, label: '取り込み', recipe: copy(r), raw };
+  /** before は更新前のレシピ。新しいJSONに使えるURLがなければ、今のURLと題名を引き継ぐ */
+  function importVersion(r, raw, now, before) {
+    const vid = newId(), own = readSource(r.source).source;
+    const source = !own.chat_url && before && before.source.chat_url ? before.source : own;
+    return { vid, root: vid, at: now, label: '取り込み', recipe: copy({ ...r, source }), raw };
   }
 
   function addRecipe(s, r, raw, now) {
@@ -267,9 +295,9 @@
     return { state: next, uid };
   }
 
-  /** 改訂版として更新。状態、調理記録、旧版、元チャットのURLは残す */
+  /** 改訂版として更新。旧版は、旧版のURLも含めてそのまま残す */
   const revise = (s, uid, r, raw, now) => change(s, uid, now, e => {
-    const v = importVersion(r, raw, now);
+    const v = importVersion(r, raw, now, recipeOf(e));
     e.versions.push(v);
     e.current = v.vid;
   });
@@ -384,6 +412,7 @@
   const toMemo = r => ({
     title: r.title, summary: r.summary || '', servings: servings(r), points: blocksText(r.key_points, pointText), ingredients: ingredientsText(r),
     steps: blocksText(r.steps, stepText), tips: r.tips.join('\n'), storage: r.storage || '', tags: r.tags.join(' '),
+    chat_url: r.source.chat_url || '', chat_title: r.source.chat_title,
   });
 
   /** 編集した文章をレシピに戻す。{recipe} か {error}。触っていない欄は元のまま */
@@ -406,13 +435,18 @@
     if (changed('tips')) next.tips = tidy(memo.tips).split('\n').filter(Boolean);
     if (changed('storage')) next.storage = tidy(memo.storage);
     if (changed('tags')) next.tags = memo.tags.split(/[\s、,]+/).filter(Boolean);
+    if (changed('chat_url')) {
+      next.source.chat_url = chatUrl(memo.chat_url);
+      if (memo.chat_url.trim() && !next.source.chat_url) return { error: '元のチャットのURLは https://claude.ai/chat/ で始まるものを入れてください' };
+    }
+    if (changed('chat_title')) next.source.chat_title = memo.chat_title.trim();
     return { recipe: next };
   }
 
   /** 端末の時刻での日付 (YYYY-MM-DD) */
   const day = at => { const d = new Date(at); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-'); };
 
-  const api = { GROUPS, extract, validate, fixRequest, emptyState, openState, find, version, recipeOf, findSame, addRecipe, revise, edit, restore, removeRecipe, merge, list, amount, stepFacts, servings, shoppingText, toMemo, fromMemo, day, copy };
+  const api = { GROUPS, extract, validate, readSource, chatUrl, fixRequest, emptyState, openState, find, version, recipeOf, findSame, addRecipe, revise, edit, restore, removeRecipe, merge, list, amount, stepFacts, servings, shoppingText, toMemo, fromMemo, day, copy };
   if (typeof module !== 'undefined') module.exports = api;
   else root.Core = api;
 })(globalThis);
